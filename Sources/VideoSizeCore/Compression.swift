@@ -55,12 +55,18 @@ public struct MediaInfo: Decodable, Sendable {
         public let index: Int
         public let codec_name: String?
         public let codec_type: String?
+        public let profile: String?
         public let pix_fmt: String?
+        public let color_transfer: String?
+        public let field_order: String?
         public let bit_rate: String?
         public let duration: String?
         public let width: Int?
         public let height: Int?
         public let avg_frame_rate: String?
+        public let sample_aspect_ratio: String?
+        public let sample_rate: String?
+        public let channels: Int?
         public let disposition: [String: Int]?
         public struct SideData: Decodable, Sendable { public let rotation: Double? }
         public let side_data_list: [SideData]?
@@ -83,6 +89,11 @@ public struct MediaInfo: Decodable, Sendable {
 public struct CompressionUpdate: Sendable {
     public let fraction: Double
     public let message: String
+}
+
+public enum OutputFormat: Sendable {
+    case instagramAndMessenger
+    case original
 }
 
 public final class Compressor: @unchecked Sendable {
@@ -148,7 +159,7 @@ public final class Compressor: @unchecked Sendable {
         return bytes
     }
 
-    public func compress(source: URL, targetBytes: Int64, directory: URL,
+    public func compress(source: URL, targetBytes: Int64, directory: URL, format: OutputFormat = .original,
                          cancellation: Cancellation = Cancellation(),
                          commandStarted: @escaping (CommandInvocation) -> Void = { _ in },
                          update: @escaping (CompressionUpdate) -> Void = { _ in }) throws -> URL {
@@ -162,48 +173,73 @@ public final class Compressor: @unchecked Sendable {
         let work = directory.appendingPathComponent(".video-size-" + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: work) }
-        let ext = source.pathExtension.isEmpty ? "mkv" : source.pathExtension
+        let sharing = format == .instagramAndMessenger
+        let ext = sharing ? "mp4" : (source.pathExtension.isEmpty ? "mkv" : source.pathExtension)
         let staged = work.appendingPathComponent("output").appendingPathExtension(ext)
         let originalSize = try size(source)
-        if originalSize < targetBytes {
+        if !sharing && originalSize < targetBytes {
             update(.init(fraction: 0.9, message: "Already under the limit. Copying original…"))
             try fm.copyItem(at: source, to: staged)
         } else {
             let video = info.video!
-            guard info.streams.filter({ $0.codec_type == "video" && $0.disposition?["attached_pic"] != 1 }).count == 1 else {
+            let videoStreams = info.streams.filter { $0.codec_type == "video" }
+            guard sharing || videoStreams.filter({ $0.disposition?["attached_pic"] != 1 }).count == 1 else {
                 throw CompressionError("This file has multiple video tracks. Choose a single-video-track file to preserve all tracks safely.")
             }
-            let encoders = ["h264": "libx264", "hevc": "libx265", "vp9": "libvpx-vp9", "vp8": "libvpx", "av1": "libsvtav1", "mpeg4": "mpeg4", "mpeg2video": "mpeg2video"]
-            guard let codec = video.codec_name, let encoder = encoders[codec] else {
-                throw CompressionError("The \(video.codec_name ?? "unknown") codec does not support size-targeted compression in this app. The codec will not be changed.")
-            }
-            let retainedRate = info.streams.filter { $0.index != video.index }.reduce(0.0) {
-                $0 + (Double($1.bit_rate ?? "") ?? ($1.codec_type == "audio" ? 192_000 : 0))
-            }
-            var bitrate = (Double(targetBytes) * 0.97 * 8 / info.duration) - retainedRate
-            guard bitrate >= 1000 else { throw CompressionError("This target is too small while retaining the original audio and duration. Choose a larger size.") }
-            let videoOrdinal = info.streams.filter { $0.codec_type == "video" }.firstIndex { $0.index == video.index } ?? 0
-            let specifier = info.streams.filter { $0.codec_type == "video" }.count == 1 ? "v" : "v:\(videoOrdinal)"
-            var succeeded = false
-            for attempt in 0..<7 {
-                try cancellation.check()
-                try? fm.removeItem(at: staged)
-                // Let FFmpeg choose its default preset and retain input format/metadata.
-                // Only request options needed for preserving tracks/timing and controlling size.
-                var args: [String] = []
+            let specifier: String
+            let twoPass: Bool
+            let retainedRate: Double
+            let sharingExport: SharingExport?
+            var args: [String] = []
+            if sharing {
+                let export = SharingExport(info: info)
+                sharingExport = export
+                specifier = "v"
+                twoPass = true
+                retainedRate = export.audioBitrate
+                args = ["-i", source.path] + export.videoArguments
+            } else {
+                sharingExport = nil
+                let encoders = ["h264": "libx264", "hevc": "libx265", "vp9": "libvpx-vp9", "vp8": "libvpx", "av1": "libsvtav1", "mpeg4": "mpeg4", "mpeg2video": "mpeg2video"]
+                guard let codec = video.codec_name, let encoder = encoders[codec] else {
+                    throw CompressionError("The \(video.codec_name ?? "unknown") codec does not support size-targeted compression in this app. The codec will not be changed.")
+                }
+                let videoOrdinal = videoStreams.firstIndex { $0.index == video.index } ?? 0
+                specifier = videoStreams.count == 1 ? "v" : "v:\(videoOrdinal)"
+                twoPass = ["h264", "vp9", "vp8", "mpeg4"].contains(codec)
+                retainedRate = info.streams.filter { $0.index != video.index }.reduce(0.0) {
+                    $0 + (Double($1.bit_rate ?? "") ?? ($1.codec_type == "audio" ? 192_000 : 0))
+                }
                 if video.hasRotation { args += ["-noautorotate"] }
                 args += ["-i", source.path]
                 if info.streams.count > 1 { args += ["-map", "0", "-c", "copy"] }
-                args += ["-c:\(specifier)", encoder, "-b:\(specifier)", String(Int(bitrate)),
-                         "-fps_mode:\(specifier)", "passthrough"]
-                let twoPass = codec == "h264" || codec == "vp9" || codec == "vp8" || codec == "mpeg4"
-                let passes = twoPass ? [1, 2] : [0]
+                args += ["-c:\(specifier)", encoder, "-fps_mode:\(specifier)", "passthrough"]
+            }
+            let availableRate = (Double(targetBytes) * 0.97 * 8 / info.duration) - retainedRate
+            if !sharing && availableRate < 1000 {
+                throw CompressionError("This target is too small while retaining the original audio and duration. Choose a larger size.")
+            }
+            var bitrate = min(availableRate, sharing ? SharingExport.maxVideoBitrate : .infinity)
+            let tryQualityFirst = sharing && originalSize < targetBytes
+            let sizeError = sharing
+                ? "Cannot fit this video and its audio under the limit. Choose a larger size."
+                : "Cannot reach this size while preserving the codec and audio. Choose a larger target."
+            var succeeded = false
+            for attempt in 0..<7 {
+                try cancellation.check()
+                let qualityEncode = tryQualityFirst && attempt == 0
+                guard qualityEncode || bitrate >= 1000 else { break }
+                try? fm.removeItem(at: staged)
+                let usesTwoPasses = twoPass && !qualityEncode
+                let passes = usesTwoPasses ? [1, 2] : [0]
                 for pass in passes {
-                    let description = attempt == 0 ? "Compressing" : "Refining size (attempt \(attempt + 1))"
+                    let description = attempt == 0 ? (sharing ? "Encoding MP4" : "Compressing") : "Refining size (attempt \(attempt + 1))"
                     let phase = pass == 0 ? "" : " · pass \(pass) of 2"
                     update(.init(fraction: 0, message: description + phase))
                     var passArgs = args
-                    if twoPass { passArgs += ["-pass:\(specifier)", String(pass)] }
+                    passArgs += qualityEncode ? ["-crf", "20"] : ["-b:\(specifier)", String(Int(bitrate))]
+                    if usesTwoPasses { passArgs += ["-pass:\(specifier)", String(pass)] }
+                    if pass != 1, let sharingExport { passArgs += sharingExport.mp4Arguments }
                     passArgs += ["-progress", "pipe:1"]
                     if pass == 1 { passArgs += ["-f", "null", "/dev/null"] }
                     else { passArgs += [staged.path] }
@@ -212,27 +248,33 @@ public final class Compressor: @unchecked Sendable {
                     }) { line in
                         if line.hasPrefix("out_time_us="), let time = Double(line.dropFirst(12)) {
                             let fraction = min(1, max(0, time / 1_000_000 / info.duration))
-                            let overall = twoPass ? (Double(pass - 1) + fraction) / 2 : fraction
+                            let overall = usesTwoPasses ? (Double(pass - 1) + fraction) / 2 : fraction
                             update(.init(fraction: overall * 0.98, message: description + phase))
                         }
                     }
                 }
                 let actual = try size(staged)
                 if actual < targetBytes { succeeded = true; break }
+                if qualityEncode { continue }
                 // Use measured overshoot rather than trusting the encoder's requested rate.
                 let overshootRate = Double(actual - targetBytes) * 8 / info.duration
                 bitrate = min(bitrate * 0.90, bitrate - overshootRate * 1.15)
-                guard bitrate >= 1000 else { break }
             }
-            guard succeeded else { throw CompressionError("Cannot reach this size while preserving the codec and audio. Choose a larger target.") }
+            guard succeeded else { throw CompressionError(sizeError) }
             update(.init(fraction: 0.99, message: "Verifying video…"))
             let result = try probe(staged, cancellation: cancellation)
-            guard result.streams.count == info.streams.count,
-                  zip(info.streams, result.streams).allSatisfy({ $0.codec_name == $1.codec_name && $0.codec_type == $1.codec_type }),
-                  result.video?.width == video.width, result.video?.height == video.height,
-                  result.video?.pix_fmt == video.pix_fmt,
-                  abs(result.duration - info.duration) < max(0.5, info.duration * 0.005) else {
-                throw CompressionError("The output could not preserve the source streams and image format. No result was saved.")
+            let durationMatches = abs(result.duration - info.duration) < max(0.5, info.duration * 0.005)
+            if let sharingExport {
+                guard sharingExport.matches(result), durationMatches else {
+                    throw CompressionError("The output could not be verified as a sharing MP4. No result was saved.")
+                }
+            } else {
+                guard result.streams.count == info.streams.count,
+                      zip(info.streams, result.streams).allSatisfy({ $0.codec_name == $1.codec_name && $0.codec_type == $1.codec_type }),
+                      result.video?.width == video.width, result.video?.height == video.height,
+                      result.video?.pix_fmt == video.pix_fmt, durationMatches else {
+                    throw CompressionError("The output could not preserve the source streams and image format. No result was saved.")
+                }
             }
         }
         try cancellation.check()
@@ -251,5 +293,76 @@ public final class Compressor: @unchecked Sendable {
 
     private func size(_ url: URL) throws -> Int64 {
         (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+    }
+}
+
+private struct SharingExport {
+    static let maxVideoBitrate = 25_000_000.0
+    private let video: MediaInfo.Stream
+    private let audio: MediaInfo.Stream?
+
+    init(info: MediaInfo) {
+        video = info.video!
+        let audioStreams = info.streams.filter { $0.codec_type == "audio" }
+        audio = audioStreams.first { $0.disposition?["default"] == 1 } ?? audioStreams.first
+    }
+
+    var audioBitrate: Double { audio == nil ? 0 : 128_000 }
+
+    var videoArguments: [String] {
+        var filters = ["bwdif=mode=send_frame:deint=interlaced"]
+        if Self.isHDR(video) {
+            filters += [
+                "zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709",
+                "tonemap=mobius", "zscale=t=bt709:m=bt709:r=limited", "format=yuv420p",
+                "sidedata=mode=delete:type=MASTERING_DISPLAY_METADATA",
+                "sidedata=mode=delete:type=CONTENT_LIGHT_LEVEL"
+            ]
+        }
+        // Scale by display dimensions so anamorphic videos retain their shape with square pixels.
+        let displayWidth = "iw*if(gt(sar,0),sar,1)"
+        let scale = "min(1920/max(\(displayWidth),ih),max(1,720/min(\(displayWidth),ih)))"
+        let width = "max(2,round(\(displayWidth)*\(scale)/2)*2)"
+        let height = "max(2,round(ih*\(scale)/2)*2)"
+        filters += [
+            "scale=w='\(width)':h='\(height)':out_range=tv", "format=yuv420p", "setsar=1",
+            // Pad beyond 9:16 or 1.91:1, and when scaling alone cannot reach a 720-pixel short edge.
+            "pad=w='max(720,max(iw,ceil(ih*9/32)*2))':h='max(720,max(ih,ceil(iw/3.82)*2))':x=(ow-iw)/2:y=(oh-ih)/2",
+            "fps=30:start_time=0"
+        ]
+        return [
+            "-map", "0:\(video.index)", "-vf", filters.joined(separator: ","),
+            "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p", "-color_range", "tv",
+            "-fps_mode:v", "cfr", "-g", "60", "-flags:v", "+cgop",
+            "-maxrate:v", String(Int(Self.maxVideoBitrate)), "-bufsize:v", "25000000"
+        ]
+    }
+
+    var mp4Arguments: [String] {
+        var args: [String] = []
+        if let audio {
+            args += ["-map", "0:\(audio.index)", "-c:a", "aac", "-profile:a", "aac_low",
+                     "-b:a", String(Int(audioBitrate)), "-ac", "2", "-af", "aresample=48000:async=1:first_pts=0"]
+        }
+        args += ["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
+                 "-movflags", "+faststart+negative_cts_offsets", "-use_editlist", "0"]
+        return args
+    }
+
+    func matches(_ result: MediaInfo) -> Bool {
+        guard ["iso4", "isom"].contains(result.format.tags?["major_brand"] ?? ""), let video = result.video,
+              video.codec_name == "h264", video.pix_fmt == "yuv420p", video.field_order == "progressive",
+              video.sample_aspect_ratio == "1:1", video.avg_frame_rate == "30/1",
+              !video.hasRotation, !Self.isHDR(video),
+              let width = video.width, let height = video.height,
+              (720...1920).contains(width), (720...1920).contains(height),
+              width * 16 >= height * 9, width * 100 <= height * 191 else { return false }
+        if audio == nil { return result.streams.count == 1 }
+        guard result.streams.count == 2, let audio = result.streams.first(where: { $0.codec_type == "audio" }) else { return false }
+        return audio.codec_name == "aac" && audio.profile == "LC" && audio.sample_rate == "48000" && audio.channels == 2
+    }
+
+    private static func isHDR(_ video: MediaInfo.Stream) -> Bool {
+        video.color_transfer == "smpte2084" || video.color_transfer == "arib-std-b67"
     }
 }

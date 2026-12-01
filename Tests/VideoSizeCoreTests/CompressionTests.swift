@@ -66,6 +66,45 @@ final class CompressionTests: XCTestCase {
         XCTAssertEqual(try engine.probe(output).video?.codec_name, "hevc")
     }
 
+    func testSharingExportConvertsUnderLimitAndSizeTargetedWebM() throws {
+        let tools = try Tools.discover()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("clip.webm")
+        try execute(tools.ffmpeg, [
+            "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x360:rate=24:duration=3",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+            "-f", "lavfi", "-i", "sine=frequency=880:duration=3",
+            "-map", "0:v", "-map", "1:a", "-map", "2:a", "-vf", "setsar=4/3",
+            "-c:v", "libvpx-vp9", "-crf", "6", "-b:v", "0", "-cpu-used", "4", "-c:a", "libopus", source.path
+        ])
+        let engine = Compressor(tools: tools)
+        let sourceBytes = try fileSize(source)
+        let directory = root.appendingPathComponent("output")
+        for limit in [sourceBytes * 20, sourceBytes * 3 / 4] {
+            var commands: [CommandInvocation] = []
+            let output = try engine.compress(source: source, targetBytes: limit, directory: directory,
+                                             format: .instagramAndMessenger, commandStarted: { commands.append($0) })
+            let info = try engine.probe(output)
+            XCTAssertEqual(output.pathExtension, "mp4")
+            XCTAssertLessThan(try fileSize(output), limit)
+            XCTAssertEqual(info.streams.map(\.codec_name), ["h264", "aac"])
+            XCTAssertEqual(info.video?.pix_fmt, "yuv420p")
+            XCTAssertEqual(info.video?.sample_aspect_ratio, "1:1")
+            XCTAssertEqual(info.video?.avg_frame_rate, "30/1")
+            XCTAssertEqual(info.video?.width, 1280)
+            XCTAssertEqual(info.video?.height, 720)
+            XCTAssertEqual(info.streams.last?.sample_rate, "48000")
+            XCTAssertEqual(info.streams.last?.channels, 2)
+            if limit < sourceBytes {
+                XCTAssertGreaterThanOrEqual(commands.filter { $0.arguments.contains("-pass:v") }.count, 2)
+            } else {
+                XCTAssertEqual(commands.count, 1)
+            }
+        }
+    }
+
     func testRotatedVideoKeepsOrientationWithDefaultEncodingSettings() throws {
         let tools = try Tools.discover()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -83,6 +122,13 @@ final class CompressionTests: XCTestCase {
         XCTAssertEqual(info.video?.height, 240)
         XCTAssertEqual(info.video?.side_data_list?.compactMap(\.rotation), try engine.probe(source).video?.side_data_list?.compactMap(\.rotation))
         XCTAssertLessThan(try fileSize(output), 60_000)
+
+        let shared = try engine.compress(source: source, targetBytes: 2_000_000, directory: root, format: .instagramAndMessenger)
+        let sharedInfo = try engine.probe(shared)
+        XCTAssertEqual(sharedInfo.streams.count, 1)
+        XCTAssertEqual(sharedInfo.video?.width, 720)
+        XCTAssertEqual(sharedInfo.video?.height, 960)
+        XCTAssertEqual(sharedInfo.video?.hasRotation, false)
     }
 
     func testCancellationAndInvalidMedia() throws {

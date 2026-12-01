@@ -10,6 +10,7 @@ final class AppModel: ObservableObject {
     @Published var source: URL?
     @Published var info: MediaInfo?
     @Published var target = "50"
+    @Published var format: OutputFormat = .instagramAndMessenger
     @Published var commands: [CommandInvocation] = []
     @Published var error: String?
     @Published var progress = 0.0
@@ -66,13 +67,14 @@ final class AppModel: ObservableObject {
         do {
             let bytes = try Compressor.targetBytes(megabytes: target)
             let tools = try Tools.discover()
+            let format = self.format
             let token = Cancellation(); cancellation = token
             error = nil; commands = []; progress = 0; status = "Reading video…"; stage = .working
             let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Videos", isDirectory: true)
             Task { [self] in
                 do {
                     let result = try await Task.detached { [weak self] in
-                        try Compressor(tools: tools).compress(source: source, targetBytes: bytes, directory: directory, cancellation: token, commandStarted: { command in
+                        try Compressor(tools: tools).compress(source: source, targetBytes: bytes, directory: directory, format: format, cancellation: token, commandStarted: { command in
                             Task { @MainActor [weak self] in self?.commands.append(command) }
                         }) { update in
                             Task { @MainActor [weak self] in
@@ -108,7 +110,7 @@ struct ContentView: View {
                     Image(systemName: "film.stack").font(.system(size: 44, weight: .light)).foregroundStyle(accent)
                     Text("Make room for your video").font(.system(size: 22, weight: .semibold))
                     Text("Drop a video here").font(.title3)
-                    Text("Keep its format. Give it a size limit.").foregroundStyle(.secondary)
+                    Text("Set a size limit and choose an output format.").foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 28)
                 .background(accent.opacity(dragOver ? 0.14 : 0.035), in: RoundedRectangle(cornerRadius: 16))
@@ -134,6 +136,12 @@ struct ContentView: View {
                         Text("MB").font(.title2).foregroundStyle(.secondary)
                     }
                     Divider()
+                    Picker("Output format", selection: $model.format) {
+                        Text("Instagram & Messenger").tag(OutputFormat.instagramAndMessenger)
+                        Text("Keep original format").tag(OutputFormat.original)
+                    }
+                    Text(model.format == .instagramAndMessenger ? "MP4 · H.264 video · AAC audio" : "Original container, codec, and tracks")
+                        .font(.caption).foregroundStyle(.secondary)
                     Text("Saves to ~/Documents/Videos").font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
@@ -272,7 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.resize = { [weak self] stage in
             guard let window = self?.window else { return }
             let showsCommands = stage == .working || (stage == .done && self?.model.commands.isEmpty == false)
-            let height: CGFloat = showsCommands ? 580 : (stage == .intake ? 380 : (stage == .size ? 310 : 290))
+            let height: CGFloat = showsCommands ? 580 : (stage == .intake ? 380 : (stage == .size ? 352 : 290))
             let width: CGFloat = showsCommands ? 680 : (stage == .intake ? 460 : 420)
             let size = NSSize(width: width, height: height + (self?.model.error == nil ? 0 : 110))
             var frame = window.frame
