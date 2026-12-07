@@ -268,7 +268,8 @@ struct ContentView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = AppModel()
     var window: NSWindow!
-    var pasteMonitor: Any?
+    private var keyMonitor: Any?
+    private var lastQuitKeyPress: TimeInterval?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         buildMenu()
@@ -291,15 +292,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         window.center(); window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.window.isKeyWindow else { return event }
-            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if modifiers.isEmpty, event.charactersIgnoringModifiers == "q" {
+                guard !event.isARepeat else { return nil }
+                if let previous = self.lastQuitKeyPress, event.timestamp - previous <= 1 {
+                    NSApp.terminate(nil)
+                } else {
+                    self.lastQuitKeyPress = event.timestamp
+                }
+                return nil
+            }
+            self.lastQuitKeyPress = nil
+            if modifiers == .command,
                event.charactersIgnoringModifiers == "v", self.model.stage == .intake || self.model.stage == .done {
                 self.model.paste(); return nil
             }
             return event
         }
     }
+    func windowDidResignKey(_ notification: Notification) { lastQuitKeyPress = nil }
     func application(_ application: NSApplication, open urls: [URL]) {
         if let url = urls.first { model.select(url); window?.makeKeyAndOrderFront(nil) }
     }
