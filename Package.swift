@@ -8,7 +8,8 @@ let package = Package(
     targets: [
         .target(name: "VideoSizeCore"),
         .executableTarget(name: "VideoSizeLimiter", dependencies: ["VideoSizeCore"]),
-        .testTarget(name: "VideoSizeCoreTests", dependencies: ["VideoSizeCore"])
+        .testTarget(name: "VideoSizeCoreTests", dependencies: ["VideoSizeCore"]),
+        .testTarget(name: "VideoSizeLimiterTests", dependencies: ["VideoSizeLimiter"])
     ],
     swiftLanguageModes: [.v5]
 )

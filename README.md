@@ -4,10 +4,12 @@ A small native macOS app written in Swift, using SwiftUI and AppKit. Requires ma
 
 ## Use
 
-1. Open **Video Size Limiter.app**.
-2. Drop one video onto the window, click **Choose video…** (⌘O), or copy a file in Finder and press **⌘V**. Pasting an absolute path or a file URL works too. You can also drop a video on the Dock icon or use Finder's Open With.
+1. Copy a video in Finder with **⌘C** or copy its full path or file URL. Open **Video Size Limiter.app** or bring it to the front.
+2. Check the suggested filename and folder. Press **Return** to use the video or **Esc** to dismiss the suggestion. You can also drop a video onto the window or Dock icon, choose a file with **⌘O**, paste with **⌘V**, or use Finder's Open With.
 3. Enter the maximum size in **MB** (starts at **50 MB** for each video), choose an output format, and press Return. One MB is 1,000,000 bytes. Decimal sizes and a decimal comma are supported.
 4. The app verifies the finished file is **strictly below** the limit, saves it in `~/Documents/Videos`, and selects it in Finder.
+
+The app checks the clipboard on activation when ready for a video, including after a completed compression. It suggests readable local files with recognized video extensions. Dismissing a suggestion leaves the clipboard intact and hides that item until you copy again or relaunch the app. If macOS asks for clipboard access, allow it for automatic suggestions.
 
 During compression, the window shows every FFmpeg command as it starts, including each pass and retry. Flags are blue and values are orange. Use **Copy all** for shell-quoted commands. The history remains visible after completion.
 

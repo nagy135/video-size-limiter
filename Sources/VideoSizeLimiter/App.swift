@@ -16,6 +16,14 @@ final class AppModel: ObservableObject {
     @Published var progress = 0.0
     @Published var status = ""
     @Published var output: URL?
+    @Published private(set) var suggestion: URL? {
+        didSet {
+            if stage == .done && commands.isEmpty && (suggestion == nil) != (oldValue == nil) {
+                resize?(stage)
+            }
+        }
+    }
+    private var clipboardChange: Int?
     var resize: ((Stage) -> Void)?
     private var cancellation: Cancellation?
     var busy: Bool { stage == .working || stage == .reading }
@@ -31,26 +39,36 @@ final class AppModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url { select(url) }
     }
 
+    func refreshSuggestion(from board: NSPasteboard = .general) {
+        guard stage == .intake || stage == .done else { return }
+        let change = board.changeCount
+        if clipboardChange == change {
+            if let suggestion, !VideoClipboard.canSuggest(suggestion) { dismissSuggestion() }
+            return
+        }
+        clipboardChange = change
+        suggestion = VideoClipboard.suggestion(from: board)
+    }
+
+    func dismissSuggestion() { suggestion = nil }
+
     func paste() {
         guard !busy else { return }
-        let board = NSPasteboard.general
-        if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], let url = urls.first {
-            select(url); return
+        guard let url = VideoClipboard.fileURL(from: .general) else {
+            error = "Copy a video file in Finder or copy its full file path, then paste again."
+            return
         }
-        if let text = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            if let url = URL(string: text), url.isFileURL { select(url); return }
-            let path = (text as NSString).expandingTildeInPath
-            if path.hasPrefix("/") { select(URL(fileURLWithPath: path)); return }
-        }
-        error = "Copy a video file in Finder or copy its full file path, then paste again."
+        select(url)
     }
 
     func select(_ url: URL) {
         guard !busy else { return }
         guard url.isFileURL, FileManager.default.isReadableFile(atPath: url.path) else {
+            suggestion = nil
             error = "This file cannot be read. Choose a local video file."; return
         }
         error = nil; output = nil; commands = []; target = "50"; source = url; stage = .reading
+        suggestion = nil
         let token = Cancellation(); cancellation = token
         Task {
             do {
@@ -93,7 +111,11 @@ final class AppModel: ObservableObject {
     }
 
     func cancel() { cancellation?.cancel(); status = "Cancelling…" }
-    func reset() { guard !busy else { return }; source = nil; info = nil; output = nil; commands = []; target = "50"; error = nil; stage = .intake }
+    func reset() {
+        guard !busy else { return }
+        source = nil; info = nil; output = nil; commands = []; target = "50"; error = nil; stage = .intake
+        refreshSuggestion()
+    }
     func reveal() { if let output { NSWorkspace.shared.activateFileViewerSelecting([output]) } }
 }
 
@@ -106,20 +128,28 @@ struct ContentView: View {
         VStack(spacing: 20) {
             switch model.stage {
             case .intake:
+                if let url = model.suggestion { suggestionCard(url) }
                 VStack(spacing: 14) {
-                    Image(systemName: "film.stack").font(.system(size: 44, weight: .light)).foregroundStyle(accent)
-                    Text("Make room for your video").font(.system(size: 22, weight: .semibold))
-                    Text("Drop a video here").font(.title3)
-                    Text("Set a size limit and choose an output format.").foregroundStyle(.secondary)
+                    if model.suggestion == nil {
+                        Image(systemName: "film.stack").font(.system(size: 44, weight: .light)).foregroundStyle(accent)
+                        Text("Make room for your video").font(.system(size: 22, weight: .semibold))
+                        Text("Drop a video here").font(.title3)
+                        Text("Set a size limit and choose an output format.").foregroundStyle(.secondary)
+                    } else {
+                        Text("Or drop a video here").font(.headline)
+                        Button("Choose another video…", action: model.choose).keyboardShortcut("o").buttonStyle(.link)
+                    }
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 28)
                 .background(accent.opacity(dragOver ? 0.14 : 0.035), in: RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(accent.opacity(dragOver ? 0.8 : 0.25), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
-                HStack(spacing: 12) {
-                    Button("Choose video…", action: model.choose).keyboardShortcut("o").buttonStyle(.borderedProminent)
-                    Button("Paste video", action: model.paste)
+                if model.suggestion == nil {
+                    HStack(spacing: 12) {
+                        Button("Choose video…", action: model.choose).keyboardShortcut("o").buttonStyle(.borderedProminent)
+                        Button("Paste video", action: model.paste)
+                    }
+                    Text("Copy a file in Finder, then press ⌘V").font(.caption).foregroundStyle(.secondary)
                 }
-                Text("Copy a file in Finder, then press ⌘V").font(.caption).foregroundStyle(.secondary)
             case .reading:
                 ProgressView().controlSize(.small)
                 Text("Reading video…").foregroundStyle(.secondary)
@@ -173,8 +203,10 @@ struct ContentView: View {
                 }
                 HStack {
                     Button("Compress another", action: model.reset)
-                    Button("Show in Finder", action: model.reveal).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    Button("Show in Finder", action: model.reveal).buttonStyle(.borderedProminent)
+                        .keyboardShortcut(model.suggestion == nil ? .defaultAction : nil)
                 }
+                if let url = model.suggestion { suggestionCard(url) }
                 if !model.commands.isEmpty { commandPanel }
             }
             if let error = model.error {
@@ -194,6 +226,29 @@ struct ContentView: View {
             return true
         }
     }
+    private func suggestionCard(_ url: URL) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Use the video on your clipboard?").font(.title3.weight(.semibold))
+            HStack(spacing: 12) {
+                Image(systemName: "video.fill").font(.title).foregroundStyle(accent).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(url.lastPathComponent).font(.headline).lineLimit(1).truncationMode(.middle)
+                    Text((url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }.help(url.path)
+            HStack {
+                Button("Dismiss", action: model.dismissSuggestion).keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Use video") { model.select(url) }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary))
+    }
+
     private var commandPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -281,7 +336,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.resize = { [weak self] stage in
             guard let window = self?.window else { return }
             let showsCommands = stage == .working || (stage == .done && self?.model.commands.isEmpty == false)
-            let height: CGFloat = showsCommands ? 580 : (stage == .intake ? 380 : (stage == .size ? 352 : 290))
+            let height: CGFloat
+            switch stage {
+            case .intake: height = 380
+            case .reading: height = 290
+            case .size: height = 352
+            case .working: height = 580
+            case .done: height = showsCommands ? 580 : (self?.model.suggestion == nil ? 290 : 460)
+            }
             let width: CGFloat = showsCommands ? 680 : (stage == .intake ? 460 : 420)
             let size = NSSize(width: width, height: height + (self?.model.error == nil ? 0 : 110))
             var frame = window.frame
@@ -313,11 +375,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     func windowDidResignKey(_ notification: Notification) { lastQuitKeyPress = nil }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model.refreshSuggestion()
+    }
     func application(_ application: NSApplication, open urls: [URL]) {
         if let url = urls.first { model.select(url); window?.makeKeyAndOrderFront(nil) }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        window.makeKeyAndOrderFront(nil); return true
+        window.makeKeyAndOrderFront(nil)
+        if sender.isActive { model.refreshSuggestion() }
+        return true
     }
     func applicationWillTerminate(_ notification: Notification) { model.cancel() }
     private func buildMenu() {
