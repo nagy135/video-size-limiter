@@ -12,13 +12,18 @@ final class AppModel: ObservableObject {
     @Published var target = "50"
     @Published var format: OutputFormat = .instagramAndMessenger
     @Published var commands: [CommandInvocation] = []
+    @Published var commandsExpanded = false {
+        didSet {
+            if oldValue != commandsExpanded && (stage == .working || stage == .done) { resize?(stage) }
+        }
+    }
     @Published var error: String?
     @Published var progress = 0.0
     @Published var status = ""
     @Published var output: URL?
     @Published private(set) var suggestion: URL? {
         didSet {
-            if stage == .done && commands.isEmpty && (suggestion == nil) != (oldValue == nil) {
+            if stage == .done && (suggestion == nil) != (oldValue == nil) {
                 resize?(stage)
             }
         }
@@ -87,6 +92,7 @@ final class AppModel: ObservableObject {
             let tools = try Tools.discover()
             let format = self.format
             let token = Cancellation(); cancellation = token
+            commandsExpanded = false
             error = nil; commands = []; progress = 0; status = "Reading video…"; stage = .working
             let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Videos", isDirectory: true)
             Task { [self] in
@@ -120,7 +126,9 @@ final class AppModel: ObservableObject {
 }
 
 struct ContentView: View {
+    static let historyHeight: CGFloat = 210
     @ObservedObject var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragOver = false
     @FocusState private var sizeFocused: Bool
     private let accent = Color.accentColor
@@ -181,17 +189,22 @@ struct ContentView: View {
                         .keyboardShortcut(.defaultAction).disabled(!model.targetValid)
                 }
             case .working:
-                fileHeader
-                VStack(alignment: .leading, spacing: 10) {
-                    ProgressView(value: model.progress)
-                    HStack {
-                        Text(model.status)
-                        Spacer()
-                        Text(model.progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
-                    }.font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    fileHeader
+                    Text("\(model.target) MB limit").font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(1).layoutPriority(1)
                 }
-                commandPanel
-                Button("Cancel", action: model.cancel).keyboardShortcut(.escape, modifiers: [])
+                VStack(spacing: 10) {
+                    FramePress(progress: model.progress)
+                        .animation(reduceMotion ? nil : .linear(duration: 0.4), value: model.progress)
+                    HStack {
+                        Text(model.status).font(.callout)
+                        Spacer()
+                        Text(model.progress, format: .percent.precision(.fractionLength(0)))
+                            .font(.headline).monospacedDigit().accessibilityHidden(true)
+                    }
+                }
+                commandSection
             case .done:
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 38)).foregroundStyle(.green)
                 Text("Your video is ready").font(.title2.weight(.semibold))
@@ -207,7 +220,7 @@ struct ContentView: View {
                         .keyboardShortcut(model.suggestion == nil ? .defaultAction : nil)
                 }
                 if let url = model.suggestion { suggestionCard(url) }
-                if !model.commands.isEmpty { commandPanel }
+                if !model.commands.isEmpty { commandSection }
             }
             if let error = model.error {
                 ScrollView { Text(error).font(.callout).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
@@ -249,10 +262,25 @@ struct ContentView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary))
     }
 
+    private var commandSection: some View {
+        VStack(spacing: 12) {
+            Divider()
+            DisclosureGroup(isExpanded: $model.commandsExpanded) {
+                commandPanel
+            } label: {
+                Text("FFmpeg commands").frame(height: 24)
+            }
+            .overlay(alignment: .topTrailing) {
+                if model.stage == .working {
+                    Button("Cancel", action: model.cancel).keyboardShortcut(.escape, modifiers: [])
+                }
+            }
+        }
+    }
+
     private var commandPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("FFmpeg commands").font(.headline)
                 Spacer()
                 Text("Flags").foregroundStyle(.blue).fontWeight(.semibold)
                 Text("Values").foregroundStyle(.orange)
@@ -279,11 +307,13 @@ struct ContentView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
                 }
-                .onChange(of: model.commands.count) { _, count in scroll.scrollTo(count - 1, anchor: .top) }
+                .onChange(of: model.commands.count, initial: true) { _, count in
+                    if count > 0 { scroll.scrollTo(count - 1, anchor: .top) }
+                }
             }
             .background(.background.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
         }
-        .frame(maxHeight: .infinity)
+        .frame(height: Self.historyHeight)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("FFmpeg command history")
     }
@@ -334,22 +364,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.delegate = self
         window.contentView = NSHostingView(rootView: ContentView(model: model))
         model.resize = { [weak self] stage in
-            guard let window = self?.window else { return }
-            let showsCommands = stage == .working || (stage == .done && self?.model.commands.isEmpty == false)
+            guard let self, let window = self.window else { return }
+            let showsCommands = stage == .working || (stage == .done && !model.commands.isEmpty)
             let height: CGFloat
             switch stage {
             case .intake: height = 380
             case .reading: height = 290
             case .size: height = 352
-            case .working: height = 580
-            case .done: height = showsCommands ? 580 : (self?.model.suggestion == nil ? 290 : 460)
+            case .working: height = 380
+            case .done: height = (model.suggestion == nil ? 290 : 460) + (showsCommands ? 48 : 0)
             }
-            let width: CGFloat = showsCommands ? 680 : (stage == .intake ? 460 : 420)
-            let size = NSSize(width: width, height: height + (self?.model.error == nil ? 0 : 110))
+            let width: CGFloat = showsCommands ? 484 : (stage == .intake ? 460 : 420)
+            let historyHeight: CGFloat = showsCommands && model.commandsExpanded ? ContentView.historyHeight : 0
+            let size = NSSize(width: width, height: height + historyHeight + (model.error == nil ? 0 : 110))
             var frame = window.frame
             let content = window.frameRect(forContentRect: NSRect(origin: .zero, size: size)).size
             frame.origin.y += frame.height - content.height
             frame.size = content
+            if let screen = window.screen {
+                frame.origin.y = max(frame.origin.y, screen.visibleFrame.minY)
+            }
             window.setFrame(frame, display: true, animate: true)
         }
         window.center(); window.makeKeyAndOrderFront(nil)

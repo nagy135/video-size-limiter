@@ -13,7 +13,7 @@ When Video Editor sends an export, the limiter opens the edited video at the siz
 
 The app checks the clipboard on activation when ready for a video, including after a completed compression. It suggests readable local files with recognized video extensions. Dismissing a suggestion leaves the clipboard intact and hides that item until you copy again or relaunch the app. If macOS asks for clipboard access, allow it for automatic suggestions.
 
-During compression, the window shows every FFmpeg command as it starts, including each pass and retry. Flags are blue and values are orange. Use **Copy all** for shell-quoted commands. The history remains visible after completion.
+During compression, Frame Press squeezes a stack of video frames as the percentage advances. The current pass and size limit stay visible. Expand **FFmpeg commands** to see each pass and retry, with flags in blue and values in orange. Use **Copy all** for shell-quoted commands. The history remains available after completion and starts collapsed for each new compression.
 
 Outputs use `original-name-compressed.ext`, adding a numeric suffix when necessary. Cancel terminates FFmpeg and removes the partial output.
 

@@ -20,7 +20,12 @@ final class CompressionTests: XCTestCase {
         let engine = Compressor(tools: tools)
         let directory = root.appendingPathComponent("output")
         var commands: [CommandInvocation] = []
-        let result = try engine.compress(source: source, targetBytes: 220_000, directory: directory, commandStarted: { commands.append($0) })
+        var updates: [CompressionUpdate] = []
+        let result = try engine.compress(source: source, targetBytes: 220_000, directory: directory,
+                                         commandStarted: { commands.append($0) }, update: { updates.append($0) })
+        let secondPass = try XCTUnwrap(updates.first { $0.message.contains("pass 2 of 2") })
+        XCTAssertEqual(secondPass.fraction, 0.49, accuracy: 0.001)
+        XCTAssertEqual(updates.last?.fraction, 1)
         XCTAssertEqual(commands.count, 2)
         XCTAssertEqual(commands.first?.executable, tools.ffmpeg.path)
         for (index, command) in commands.enumerated() {

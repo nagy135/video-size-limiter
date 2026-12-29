@@ -235,7 +235,11 @@ public final class Compressor: @unchecked Sendable {
                 for pass in passes {
                     let description = attempt == 0 ? (sharing ? "Encoding MP4" : "Compressing") : "Refining size (attempt \(attempt + 1))"
                     let phase = pass == 0 ? "" : " · pass \(pass) of 2"
-                    update(.init(fraction: 0, message: description + phase))
+                    func reportProgress(_ fraction: Double) {
+                        let overall = usesTwoPasses ? (Double(pass - 1) + fraction) / 2 : fraction
+                        update(.init(fraction: overall * 0.98, message: description + phase))
+                    }
+                    reportProgress(0)
                     var passArgs = args
                     passArgs += qualityEncode ? ["-crf", "20"] : ["-b:\(specifier)", String(Int(bitrate))]
                     if usesTwoPasses { passArgs += ["-pass:\(specifier)", String(pass)] }
@@ -247,9 +251,7 @@ public final class Compressor: @unchecked Sendable {
                         commandStarted(CommandInvocation(executable: self.tools.ffmpeg.path, arguments: passArgs))
                     }) { line in
                         if line.hasPrefix("out_time_us="), let time = Double(line.dropFirst(12)) {
-                            let fraction = min(1, max(0, time / 1_000_000 / info.duration))
-                            let overall = usesTwoPasses ? (Double(pass - 1) + fraction) / 2 : fraction
-                            update(.init(fraction: overall * 0.98, message: description + phase))
+                            reportProgress(min(1, max(0, time / 1_000_000 / info.duration)))
                         }
                     }
                 }
