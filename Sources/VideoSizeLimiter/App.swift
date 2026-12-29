@@ -379,7 +379,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.refreshSuggestion()
     }
     func application(_ application: NSApplication, open urls: [URL]) {
-        if let url = urls.first { model.select(url); window?.makeKeyAndOrderFront(nil) }
+        guard let url = urls.first else { return }
+        if model.busy {
+            // Keep the current job running while the new video opens independently.
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.createsNewApplicationInstance = true
+            NSWorkspace.shared.open([url], withApplicationAt: Bundle.main.bundleURL, configuration: configuration) { _, error in
+                if let error {
+                    Task { @MainActor in
+                        NSAlert(error: error).runModal()
+                    }
+                }
+            }
+            return
+        }
+        model.select(url)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        window?.makeKeyAndOrderFront(nil)
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil)

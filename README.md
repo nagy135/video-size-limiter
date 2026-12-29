@@ -9,6 +9,8 @@ A small native macOS app written in Swift, using SwiftUI and AppKit. Requires ma
 3. Enter the maximum size in **MB** (starts at **50 MB** for each video), choose an output format, and press Return. One MB is 1,000,000 bytes. Decimal sizes and a decimal comma are supported.
 4. The app verifies the finished file is **strictly below** the limit, saves it in `~/Documents/Videos`, and selects it in Finder.
 
+When Video Editor sends an export, the limiter opens the edited video at the size and format controls. If the limiter is already reading or compressing a video, the new file opens in a separate instance so the current job can finish.
+
 The app checks the clipboard on activation when ready for a video, including after a completed compression. It suggests readable local files with recognized video extensions. Dismissing a suggestion leaves the clipboard intact and hides that item until you copy again or relaunch the app. If macOS asks for clipboard access, allow it for automatic suggestions.
 
 During compression, the window shows every FFmpeg command as it starts, including each pass and retry. Flags are blue and values are orange. Use **Copy all** for shell-quoted commands. The history remains visible after completion.

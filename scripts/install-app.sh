@@ -44,5 +44,10 @@ if ! codesign --verify --strict "$destination"; then
     mv "$destination" "$staging/failed.app"
     exit 1
 fi
+# Refresh the icon and prefer the installed copy for Open With requests.
+touch "$destination"
+lsregister='/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
+"$lsregister" -u "$source_app" >/dev/null 2>&1 || true
+"$lsregister" -f "$destination"
 printf 'Installed %s\n' "$destination"
 printf 'If the app was already running, quit and reopen it to use this build.\n'
