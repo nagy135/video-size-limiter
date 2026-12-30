@@ -63,20 +63,31 @@ struct FramePress: View, Animatable {
         }
     }
 
+    /// A film strip folded back and forth, whose pleats close as the jaw comes down.
     private func drawFilm(in context: inout GraphicsContext, top: CGFloat, bottom: CGFloat) {
         let colors = [0x89EBEB, 0x45C7EC, 0x568EFF, 0x9B86FA, 0xFF8097, 0xFFB76B]
         let height = (bottom - top) / CGFloat(colors.count)
+        // Each panel keeps its length, so it leans further over as it loses height.
+        let lean = (24 * 24 - height * height).squareRoot()
         for (index, color) in colors.enumerated() {
             let y = top + CGFloat(index) * height
-            context.block(158, y + 1, 184, height - 2, radius: min(4, height / 3), color: Color(rgb: color))
-            for x: CGFloat in [165, 327] {
-                context.block(x, y + height * 0.31, 8, height * 0.38, radius: 1, color: navy)
+            let side: CGFloat = index.isMultiple(of: 2) ? 1 : -1
+            func panel(_ x: CGFloat, _ width: CGFloat, from start: CGFloat, to end: CGFloat) -> [(CGFloat, CGFloat)] {
+                let upper = x + side * lean * (start - 0.5), lower = x + side * lean * (end - 0.5)
+                return [(upper, y + height * start), (upper + width, y + height * start),
+                        (lower + width, y + height * end), (lower, y + height * end)]
             }
+            let face = panel(158, 184, from: 0, to: 1)
+            context.polygon(face, color: Color(rgb: color))
+            if side < 0 { context.polygon(face, color: navy.opacity(0.18)) }
+            for x: CGFloat in [165, 327] {
+                context.polygon(panel(x, 8, from: 0.3, to: 0.7), color: navy)
+            }
+            var crease = Path()
+            crease.move(to: CGPoint(x: face[3].0, y: face[3].1))
+            crease.addLine(to: CGPoint(x: face[2].0, y: face[2].1))
+            context.stroke(crease, with: .color(side > 0 ? .white.opacity(0.55) : navy.opacity(0.7)), lineWidth: 1.2)
         }
-        let center = (top + bottom) / 2
-        context.disc(250, center, radius: 17, color: navy)
-        context.disc(250, center, radius: 15, color: Color(rgb: 0x304766))
-        context.polygon([(245, center - 8), (258, center), (245, center + 8)], color: .white)
     }
 
     private func drawBar(in context: inout GraphicsContext, y: CGFloat, stripe: Color) {
