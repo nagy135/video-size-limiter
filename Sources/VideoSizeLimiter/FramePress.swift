@@ -2,11 +2,16 @@ import SwiftUI
 
 struct FramePress: View, Animatable {
     var progress: Double
+    /// Shown beside the start and end of the press's travel.
+    var from: String?
+    var to: String
     var animatableData: Double {
         get { progress }
         set { progress = newValue }
     }
 
+    private static let travel: CGFloat = 74
+    private static let gaugeTop: CGFloat = 41
     private let teal = Color(rgb: 0x49E1D3)
     private let navy = Color(rgb: 0x101C34)
 
@@ -15,16 +20,18 @@ struct FramePress: View, Animatable {
             // All parts share a 500 × 200 drawing space.
             context.scaleBy(x: size.width / 500, y: size.height / 200)
             drawHousing(in: &context)
-            let jaw = 25 + 74 * CGFloat(progress)
+            let jaw = 25 + Self.travel * CGFloat(progress)
             drawFilm(in: &context, top: jaw + 21, bottom: 160)
             drawBar(in: &context, y: jaw, stripe: Color(rgb: 0xFFE497))
             drawBar(in: &context, y: 160, stripe: Color(rgb: 0x7185A3))
             drawIndicators(in: &context, jaw: jaw)
+            if let from { drawLabel(from, in: context, y: Self.gaugeTop) }
+            drawLabel(to, in: context, y: Self.gaugeTop + Self.travel)
         }
         .aspectRatio(2.5, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .accessibilityRepresentation {
-            ProgressView("Compression", value: progress)
+            ProgressView(from.map { "Compression from \($0) to \(to)" } ?? "Compression to \(to)", value: progress)
         }
     }
 
@@ -93,12 +100,23 @@ struct FramePress: View, Animatable {
         }
     }
 
+    private func drawLabel(_ label: String, in context: GraphicsContext, y: CGFloat) {
+        let text = context.resolve(Text(label).font(.system(size: 14, weight: .semibold, design: .rounded)).foregroundStyle(.white))
+        let size = text.measure(in: CGSize(width: CGFloat.infinity, height: .infinity))
+        // Long sizes shrink to fit between the gauge and the edge.
+        let scale = min(1, 60 / size.width)
+        var context = context
+        context.translateBy(x: 434, y: y)
+        context.scaleBy(x: scale, y: scale)
+        context.draw(text, at: .zero, anchor: .leading)
+    }
+
     private func drawIndicators(in context: inout GraphicsContext, jaw: CGFloat) {
         for side: CGFloat in [-1, 1] {
             let x = 250 + side * 164
             var ticks = Path()
             for index in 0...10 {
-                let y = 42 + CGFloat(index) * 10
+                let y = Self.gaugeTop + CGFloat(index) * Self.travel / 10
                 let length: CGFloat = index.isMultiple(of: 5) ? 15 : 7
                 ticks.move(to: CGPoint(x: x, y: y))
                 ticks.addLine(to: CGPoint(x: x + side * length, y: y))

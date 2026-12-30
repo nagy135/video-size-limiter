@@ -9,6 +9,7 @@ final class AppModel: ObservableObject {
     @Published var stage: Stage = .intake { didSet { resize?(stage) } }
     @Published var source: URL?
     @Published var info: MediaInfo?
+    @Published private(set) var sourceSize: String?
     @Published var target = "50"
     @Published var format: OutputFormat = .instagramAndMessenger
     @Published var commands: [CommandInvocation] = []
@@ -94,6 +95,7 @@ final class AppModel: ObservableObject {
             let format = self.format
             let token = Cancellation(); cancellation = token
             commandsExpanded = false
+            sourceSize = Self.sizeLabel(for: source)
             error = nil; commands = []; progress = 0; status = "Reading video…"; stage = .working
             let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Videos", isDirectory: true)
             Task { [self] in
@@ -115,6 +117,12 @@ final class AppModel: ObservableObject {
                 cancellation = nil
             }
         } catch { self.error = error.localizedDescription }
+    }
+
+    static func sizeLabel(for url: URL) -> String? {
+        guard let bytes = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
+        let megabytes = Double(bytes) / 1_000_000
+        return String(format: megabytes < 1 ? "%.3f MB" : "%.1f MB", megabytes)
     }
 
     func cancel() { cancellation?.cancel(); status = "Cancelling…" }
@@ -196,7 +204,7 @@ struct ContentView: View {
                         .lineLimit(1).layoutPriority(1)
                 }
                 VStack(spacing: 10) {
-                    FramePress(progress: model.progress)
+                    FramePress(progress: model.progress, from: model.sourceSize, to: "≤ \(model.target) MB")
                         .animation(reduceMotion ? nil : .linear(duration: 0.4), value: model.progress)
                     HStack {
                         Text(model.status).font(.callout)
