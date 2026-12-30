@@ -7,7 +7,7 @@ A small native macOS app written in Swift, using SwiftUI and AppKit. Requires ma
 1. Copy a video in Finder with **⌘C** or copy its full path or file URL. Open **Video Size Limiter.app** or bring it to the front.
 2. Check the suggested filename and folder. Press **Return** to use the video or **Esc** to dismiss the suggestion. You can also drop a video onto the window or Dock icon, choose a file with **⌘O**, paste with **⌘V**, or use Finder's Open With.
 3. Enter the maximum size in **MB** (starts at **50 MB** for each video), choose an output format, and press Return. One MB is 1,000,000 bytes. Decimal sizes and a decimal comma are supported.
-4. The app verifies the finished file is **strictly below** the limit, saves it in `~/Documents/Videos`, and selects it in Finder.
+4. The app verifies the finished file is **strictly below** the limit, saves it in `~/Documents/Videos`, and shows it in the app window. Drag the video from there straight into another app. Dragging makes a copy, so the saved file stays in place. **Show in Finder** is available if you need the folder.
 
 When Video Editor sends an export, the limiter opens the edited video at the size and format controls. If the limiter is already reading or compressing a video, the new file opens in a separate instance so the current job can finish.
 

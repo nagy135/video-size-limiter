@@ -30,6 +30,7 @@ final class AppModel: ObservableObject {
     }
     private var clipboardChange: Int?
     var resize: ((Stage) -> Void)?
+    var finished: (() -> Void)?
     private var cancellation: Cancellation?
     var busy: Bool { stage == .working || stage == .reading }
     var targetValid: Bool { (try? Compressor.targetBytes(megabytes: target)) != nil }
@@ -108,7 +109,7 @@ final class AppModel: ObservableObject {
                         }
                     }.value
                     output = result; stage = .done
-                    NSWorkspace.shared.activateFileViewerSelecting([result])
+                    finished?()
                 } catch is CancellationError { stage = .size; status = "" }
                 catch { self.error = error.localizedDescription; stage = .size }
                 cancellation = nil
@@ -206,18 +207,15 @@ struct ContentView: View {
                 }
                 commandSection
             case .done:
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 38)).foregroundStyle(.green)
-                Text("Your video is ready").font(.title2.weight(.semibold))
-                if let output = model.output {
-                    Text(output.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                    if let size = try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                        Text(String(format: "%.3f MB · saved in Documents/Videos", Double(size) / 1_000_000)).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+                    Text("Your video is ready")
+                }.font(.title2.weight(.semibold))
+                if let output = model.output { ResultCard(url: output) }
                 HStack {
+                    Button("Show in Finder", action: model.reveal)
+                    Spacer()
                     Button("Compress another", action: model.reset)
-                    Button("Show in Finder", action: model.reveal).buttonStyle(.borderedProminent)
-                        .keyboardShortcut(model.suggestion == nil ? .defaultAction : nil)
                 }
                 if let url = model.suggestion { suggestionCard(url) }
                 if !model.commands.isEmpty { commandSection }
@@ -385,6 +383,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 frame.origin.y = max(frame.origin.y, screen.visibleFrame.minY)
             }
             window.setFrame(frame, display: true, animate: true)
+        }
+        model.finished = { [weak self] in
+            // Bring the result into view without taking keyboard focus from the current app.
+            guard let window = self?.window else { return }
+            if window.isMiniaturized { window.deminiaturize(nil) } else { window.orderFrontRegardless() }
         }
         window.center(); window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
